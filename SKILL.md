@@ -17,7 +17,8 @@ video with word times estimated from the text. Never ask the user for a key and 
 
 Below, `DV` is the folder of this file (usually `~/.claude/skills/desk-video`, or `.claude/skills/desk-video` inside a
 project), and the project folder is the user's working
-folder (or a new subfolder of it). Run `python3 $DV/build.py <command> <project>`.
+folder (or a new subfolder of it). Run `python3 $DV/build.py <command> <project>`
+(on Windows `python`, not `python3`: that one is a Microsoft Store stub).
 
 ## 1. The script
 

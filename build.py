@@ -36,7 +36,8 @@ import argparse, base64, json, os, re, shutil, subprocess, sys, tempfile, time, 
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent
-HF = ["npx", "-y", "hyperframes@0.9.28"]
+# Windows: npx is npx.cmd, which subprocess only finds by its full path
+HF = [shutil.which("npx") or "npx", "-y", "hyperframes@0.9.28"]
 ENV = dict(os.environ, HYPERFRAMES_NO_TELEMETRY="1", DO_NOT_TRACK="1")
 VOICE_LUFS, MUSIC_LUFS, CLICK_DB = -14.0, -38.0, -24.0
 
@@ -52,11 +53,11 @@ def need(tool):
 
 def dur_of(path):
     return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                                capture_output=True, text=True, check=True).stdout)
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout)
 
 
 def lufs(path):
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
     found = re.findall(r"I:\s+(-?[\d.]+) LUFS", err)
     return float(found[-1]) if found else -70.0
 
@@ -153,7 +154,7 @@ def concat_audio(vd, pieces, gaps):
         starts.append(t)
         lst.append(f); t += dur_of(f)
     listfile = tmp / "list.txt"
-    listfile.write_text("".join(f"file '{x}'\n" for x in lst))
+    listfile.write_text("".join(f"file '{x}'\n" for x in lst), encoding="utf-8")
     run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listfile), "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(vd / "voice.wav")])
     shutil.rmtree(tmp, ignore_errors=True)
     return starts
@@ -161,7 +162,7 @@ def concat_audio(vd, pieces, gaps):
 
 def edges(f):
     """where the sound of a piece starts and ends (silencedetect), in s"""
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(f), "-af", "silencedetect=n=-45dB:d=0.05", "-f", "null", "-"], capture_output=True, text=True).stderr
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(f), "-af", "silencedetect=n=-45dB:d=0.05", "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
     total = dur_of(f)
     a, z = 0.0, total
     ss = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]
@@ -285,8 +286,8 @@ def browser():
     """the headless Chrome HyperFrames uses (downloaded on first use)"""
     if "path" not in _browser:
         need("npx")
-        out = subprocess.run(HF + ["browser", "ensure"], capture_output=True, text=True, env=ENV)
-        path = subprocess.run(HF + ["browser", "path"], capture_output=True, text=True, env=ENV).stdout.strip().splitlines()
+        out = subprocess.run(HF + ["browser", "ensure"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV)
+        path = subprocess.run(HF + ["browser", "path"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV).stdout.strip().splitlines()
         path = path[-1].strip() if path else ""
         if not path or not Path(path).exists():
             sys.exit("could not find the HyperFrames browser:\n" + out.stdout + out.stderr)
@@ -296,12 +297,12 @@ def browser():
 
 def chrome(*args):
     return subprocess.run([browser(), "--headless", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--window-size=1920,1080",
-                           "--allow-file-access-from-files", "--virtual-time-budget=5000", *args], capture_output=True, text=True)
+                           "--allow-file-access-from-files", "--virtual-time-budget=5000", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def cues(d):
-    page = (Path(d) / "index.html").resolve()
-    out = chrome("--dump-dom", f"file://{page}?cues=1")
+    page = (Path(d) / "index.html").resolve().as_uri()
+    out = chrome("--dump-dom", f"{page}?cues=1")
     m = re.search(r'<pre id="cues">(.*?)</pre>', out.stdout, re.S)
     if not m:
         sys.exit("the scene did not start. Most likely a JavaScript error in scene.js (a word T() cannot find, a selector "
@@ -334,11 +335,11 @@ def snap(d, times, label=False, folder=None):
     d = Path(d)
     folder = folder or d / "out" / "snaps"
     folder.mkdir(parents=True, exist_ok=True)
-    page = (d / "index.html").resolve()
+    page = (d / "index.html").resolve().as_uri()
     files = []
     for t in times:
         f = folder / f"{int(round(t * 1000)):06d}.png"
-        chrome(f"--screenshot={f}", f"file://{page}?t={t}" + ("&label=1" if label else ""))
+        chrome(f"--screenshot={f}", f"{page}?t={t}" + ("&label=1" if label else ""))
         if not f.exists():
             sys.exit(f"no still at {t} s: the scene did not start (run `check` to see the error)")
         files.append(f)
@@ -358,7 +359,7 @@ def sheet(d, step=1.0, a=None, b=None):
         shutil.rmtree(tmp)
     files = snap(d, times, label=True, folder=tmp)
     lst = tmp / "list.txt"
-    lst.write_text("".join(f"file '{f.resolve()}'\nduration 1\n" for f in files))
+    lst.write_text("".join(f"file '{f.resolve()}'\nduration 1\n" for f in files), encoding="utf-8")
     cols = 5
     out = d / "out" / "sheet.jpg"
     run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-vf",
@@ -456,6 +457,7 @@ def frames(d, times):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to cp1252
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["new", "voice", "data", "words", "check", "snap", "sheet", "render", "mix", "frames", "video"])
     ap.add_argument("dir", nargs="?", default=".")
